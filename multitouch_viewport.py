@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Multitouch Viewport Navigation",
     "author": "alienware377",
-    "version": (2, 0, 0),
+    "version": (2, 0, 1),
     "blender": (4, 0, 0),
     "location": "View3D > Sidebar > Touch",
     "description": "Pan, rotate, zoom the 3D viewport and scroll any UI/menu with multitouch (Windows).",
@@ -428,6 +428,64 @@ def _inject_left_up(screen_x, screen_y):
 # ---------------------------------------------------------------------------
 # WH_GETMESSAGE hook — captures WM_POINTER* on the GUI thread
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Crash guard.
+#
+# SetWindowsHookExW keeps a raw pointer to a libffi trampoline created by
+# HOOKPROC(hook_proc).  That trampoline is owned by TouchHook._proc, and the
+# TouchHook is owned by the modal operator.  Blender CANCELS modal operators
+# when a .blend is loaded, so operator -> hook -> trampoline can be garbage
+# collected while the Windows hook is still installed.  Windows then calls
+# freed heap memory on the next message (WH_GETMESSAGE fires on every single
+# message), giving EXCEPTION_ACCESS_VIOLATION at a module-less address.
+#
+# Symptom: the first .blend opens fine, switching to a second one crashes.
+#
+# Two defences: a module-level strong reference so the trampoline cannot be
+# collected while installed, and a load_pre handler that uninstalls the hook
+# before Blender tears anything down.
+# ---------------------------------------------------------------------------
+
+_ACTIVE_HOOK = None
+
+# Every HOOKPROC trampoline we ever create is kept alive here FOREVER. Windows
+# can dispatch an already-queued WH_GETMESSAGE call into a trampoline just after
+# we UnhookWindowsHookEx, so the ctypes callback object must never be collected
+# while Blender's process lives — freeing it is the freed-heap access violation.
+# This list is the one thing that guarantees it stays resident.
+_LIVE_TRAMPOLINES = []
+
+# Flipped True once the addon is unregistered or a file load begins, so any
+# in-flight hook_proc returns instantly without touching freed state.
+_HOOK_DISABLED = [False]
+
+
+def _set_active_hook(h):
+    global _ACTIVE_HOOK
+    _ACTIVE_HOOK = h
+
+
+def _clear_active_hook(h):
+    global _ACTIVE_HOOK
+    if _ACTIVE_HOOK is h:
+        _ACTIVE_HOOK = None
+
+
+def _uninstall_active_hook(*_args):
+    # Disable the callback body BEFORE unhooking, so a message already queued
+    # into the trampoline returns immediately instead of touching state that is
+    # about to be torn down. The trampoline object itself is never freed (it
+    # lives in _LIVE_TRAMPOLINES), so Windows calling it after this is harmless.
+    _HOOK_DISABLED[0] = True
+    h = _ACTIVE_HOOK
+    if h is not None:
+        try:
+            h.uninstall()
+            print("[Multitouch] hook uninstalled before file load")
+        except Exception as exc:
+            print("[Multitouch] hook uninstall failed:", exc)
+
+
 class TouchHook:
     def __init__(self):
         self.installed = False
@@ -466,6 +524,14 @@ class TouchHook:
         })
 
         def hook_proc(nCode, wParam, lParam):
+            # Hard bail if the addon has been disabled / a file load began.
+            # The trampoline stays resident (never freed), so Windows may call
+            # it after unhook; returning straight to the next hook is safe.
+            if _HOOK_DISABLED[0] or not self.installed:
+                try:
+                    return user32.CallNextHookEx(None, nCode, wParam, lParam)
+                except Exception:
+                    return 0
             try:
                 if nCode >= 0 and wParam == PM_REMOVE:
                     msg = ctypes.cast(lParam, ctypes.POINTER(MSG)).contents
@@ -517,24 +583,38 @@ class TouchHook:
             return user32.CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
         self._proc = HOOKPROC(hook_proc)
+        # Keep this trampoline resident for the life of the process. It is NEVER
+        # removed from this list — see _LIVE_TRAMPOLINES note above. This is what
+        # prevents the freed-heap access violation on the next .blend load.
+        _LIVE_TRAMPOLINES.append(self._proc)
+        _HOOK_DISABLED[0] = False
         tid = user32.GetCurrentThreadId()
         self.hook_handle = user32.SetWindowsHookExW(WH_GETMESSAGE, self._proc, None, tid)
         if not self.hook_handle:
             err = ctypes.get_last_error()
             print(f"[Multitouch] SetWindowsHookExW failed, error {err}")
-            self._proc = None
+            # Leave self._proc in _LIVE_TRAMPOLINES; it is cheap and must not be
+            # freed even on a failed install in case Windows partially queued it.
             return False
         self.installed = True
+        _set_active_hook(self)
         print("[Multitouch] Hook installed — WM_POINTER capture + synthesised-mouse filter active.")
         return True
 
     def uninstall(self):
-        if self.installed and self.hook_handle:
-            user32.UnhookWindowsHookEx(self.hook_handle)
-        self.hook_handle = None
-        self._proc = None
+        # Mark not-installed FIRST so hook_proc bails on any in-flight call.
         self.installed = False
+        if self.hook_handle:
+            try:
+                user32.UnhookWindowsHookEx(self.hook_handle)
+            except Exception:
+                pass
+        self.hook_handle = None
+        # IMPORTANT: do NOT drop self._proc here. The trampoline is held alive
+        # in _LIVE_TRAMPOLINES for the life of the process; freeing it is the
+        # exact freed-heap access violation we are fixing. We only unhook.
         self.events.clear()
+        _clear_active_hook(self)
 
     def drain(self):
         if not self.events:
@@ -801,12 +881,21 @@ classes = (
 
 
 def register():
+    global _uninstall_active_hook
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.multitouch_props = bpy.props.PointerProperty(type=MultitouchProps)
+    from bpy.app.handlers import persistent as _persistent
+    if not getattr(_uninstall_active_hook, "_bpy_persistent", False):
+        _uninstall_active_hook = _persistent(_uninstall_active_hook)
+    if _uninstall_active_hook not in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.append(_uninstall_active_hook)
 
 
 def unregister():
+    _uninstall_active_hook()
+    if _uninstall_active_hook in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(_uninstall_active_hook)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
     try:
