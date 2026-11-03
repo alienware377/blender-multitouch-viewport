@@ -23,12 +23,12 @@ WHEEL_DELTA = 120
 SCROLL_PIXELS_PER_NOTCH = 30.0  # how many vertical pixels of drag = one wheel notch
 
 # While > 0, the input hook will NOT suppress synthesised left-button messages,
-# letting OUR injected gizmo/button clicks reach Blender. The modal bumps this
+# letting our injected header/button clicks reach Blender. The modal bumps this
 # up just before injecting; the hook counts down each suppressible message it
 # sees. A counter (not a flag) survives the async hook round-trip reliably.
 _INJECT_WINDOW = [0]
 
-# Lightweight diagnostic logging to a file on the Desktop, toggled by the panel.
+# Optional diagnostic log in the home folder (multitouch_debug.log), toggled from the panel.
 import os as _os
 _LOG_ENABLED = [False]
 _LOG_PATH = _os.path.join(_os.path.expanduser("~"), "multitouch_debug.log")
@@ -146,7 +146,7 @@ if IS_WINDOWS:
         user32.GetCurrentThreadId = ctypes.windll.kernel32.GetCurrentThreadId
         user32.GetCurrentThreadId.restype = wintypes.DWORD
 
-        # For injecting a real held left-button press during button/gizmo drags.
+        # For injecting a real held left-button press during button drags.
         user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
         user32.SetCursorPos.restype = wintypes.BOOL
         user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD,
@@ -203,7 +203,7 @@ class GestureState:
         self.prev_centroid = None
         self.prev_spread = None
         self.prev_angle = None
-        self.mode = None            # 'view3d' | 'scroll' | None — locked at gesture start
+        self.mode = None            # 'view3d' | 'scroll' | 'passthrough' | None, locked at gesture start
         self.view3d_target = None   # (area, region, rv3d) when mode == 'view3d'
         self.wheel_accum = 0.0      # accumulated sub-notch wheel delta in scroll mode
         self.last_inject_xy = None  # last (x, y) where we injected a held click
@@ -306,14 +306,13 @@ def _screen_to_local(window, screen_x, screen_y):
     return local_x, local_y
 
 
-# Region type priority for hit-testing. WINDOW first so that e.g. the View3D
-# main region wins over an overlapping header strip.
-# Overlapping side/header regions are checked BEFORE 'WINDOW'. In Blender the
-# TOOLS (left toolbar), UI (right sidebar/N-panel), HEADER, etc. are drawn on
-# top of the WINDOW region and share its pixel bounds, so if WINDOW is tested
-# first every toolbar touch wrongly resolves to the viewport (orbit). Listing
-# WINDOW LAST means a touch only counts as 'viewport' when it's in the actual
-# empty 3D area, not over a panel/toolbar/header drawn above it.
+# Region type priority for hit-testing. Side and header regions are checked
+# before 'WINDOW'. In Blender the TOOLS (left toolbar), UI (right sidebar/
+# N-panel), HEADER, etc. are drawn on top of the WINDOW region and share its
+# pixel bounds, so if WINDOW were tested first every toolbar touch would
+# resolve to the viewport (orbit). Listing WINDOW last means a touch only
+# counts as 'viewport' when it is in the empty 3D area, not over a
+# panel/toolbar/header drawn above it.
 _REGION_PRIORITY = (
     'UI', 'TOOLS', 'TOOL_PROPS', 'CHANNELS', 'NAVIGATION_BAR',
     'EXECUTE', 'HEADER', 'FOOTER', 'PREVIEW', 'WINDOW',
@@ -426,9 +425,8 @@ def _inject_left_up(screen_x, screen_y):
 
 
 # ---------------------------------------------------------------------------
-# WH_GETMESSAGE hook — captures WM_POINTER* on the GUI thread
-# ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
+# WH_GETMESSAGE hook: captures WM_POINTER* on the GUI thread
+#
 # Crash guard.
 #
 # SetWindowsHookExW keeps a raw pointer to a libffi trampoline created by
@@ -451,7 +449,7 @@ _ACTIVE_HOOK = None
 # Every HOOKPROC trampoline we ever create is kept alive here FOREVER. Windows
 # can dispatch an already-queued WH_GETMESSAGE call into a trampoline just after
 # we UnhookWindowsHookEx, so the ctypes callback object must never be collected
-# while Blender's process lives — freeing it is the freed-heap access violation.
+# while Blender's process lives. Freeing it causes the access violation.
 # This list is the one thing that guarantees it stays resident.
 _LIVE_TRAMPOLINES = []
 
@@ -505,7 +503,7 @@ class TouchHook:
         # Count of fingers currently touching. Shared between the filter
         # and the capture logic inside hook_proc below.
         touch_count = [0]
-        # When True, the current gesture is over a button/toolbar/gizmo, so
+        # When True, the current gesture is over a button/toolbar, so
         # the filter lets synthesised clicks through (don't suppress them).
         # The modal operator flips self._hook.passthrough[0] as gestures begin.
         self.passthrough = [False]
@@ -538,8 +536,8 @@ class TouchHook:
                     m = msg.message
 
                     # While any finger is on the screen, suppress the
-                    # mouse messages Windows auto-generates from touch — UNLESS
-                    # the current gesture is a button/toolbar/gizmo passthrough,
+                    # mouse messages Windows auto-generates from touch, unless
+                    # the current gesture is a button/toolbar passthrough,
                     # in which case let the click reach Blender so it registers.
                     # If we're inside an injection window, let synthesised
                     # left-button messages through (they're OURS) and count down.
@@ -549,7 +547,7 @@ class TouchHook:
                         _INJECT_WINDOW[0] -= 1
                     if (touch_count[0] > 0 and m in _SYNTH
                             and not _passthrough[0] and not inject_open):
-                        msg.message = 0x0000  # WM_NULL — Blender ignores it
+                        msg.message = 0x0000  # WM_NULL, which Blender ignores
                         # Still let CallNextHookEx run so other hooks are unaffected.
 
                     elif m in (WM_POINTERDOWN, WM_POINTERUPDATE, WM_POINTERUP,
@@ -583,9 +581,8 @@ class TouchHook:
             return user32.CallNextHookEx(self.hook_handle, nCode, wParam, lParam)
 
         self._proc = HOOKPROC(hook_proc)
-        # Keep this trampoline resident for the life of the process. It is NEVER
-        # removed from this list — see _LIVE_TRAMPOLINES note above. This is what
-        # prevents the freed-heap access violation on the next .blend load.
+        # Keep this trampoline resident for the life of the process. It is never
+        # removed from this list (see the _LIVE_TRAMPOLINES note above).
         _LIVE_TRAMPOLINES.append(self._proc)
         _HOOK_DISABLED[0] = False
         tid = user32.GetCurrentThreadId()
@@ -598,7 +595,7 @@ class TouchHook:
             return False
         self.installed = True
         _set_active_hook(self)
-        print("[Multitouch] Hook installed — WM_POINTER capture + synthesised-mouse filter active.")
+        print("[Multitouch] Hook installed: WM_POINTER capture and synthesised-mouse filter active.")
         return True
 
     def uninstall(self):
@@ -610,9 +607,9 @@ class TouchHook:
             except Exception:
                 pass
         self.hook_handle = None
-        # IMPORTANT: do NOT drop self._proc here. The trampoline is held alive
-        # in _LIVE_TRAMPOLINES for the life of the process; freeing it is the
-        # exact freed-heap access violation we are fixing. We only unhook.
+        # Do not drop self._proc here. The trampoline stays alive in
+        # _LIVE_TRAMPOLINES for the life of the process, because freeing it
+        # crashes Blender. Only unhook.
         self.events.clear()
         _clear_active_hook(self)
 
@@ -707,7 +704,7 @@ class VIEW3D_OT_multitouch_navigate(bpy.types.Operator):
                     target = t
                     break
             if target is None:
-                # Centroid outside any Blender area — wait until it enters one.
+                # Centroid is outside any Blender area. Wait until it enters one.
                 self._state.reset_baseline()
                 return {'PASS_THROUGH'}
             area, region, _local = target
@@ -718,9 +715,8 @@ class VIEW3D_OT_multitouch_navigate(bpy.types.Operator):
                 rv3d = area.spaces.active.region_3d
                 self._state.begin_gesture('view3d', (area, region, rv3d))
             elif rtype in ('NAVIGATION_BAR', 'HEADER', 'FOOTER', 'TAB', 'EXECUTE'):
-                # Header / nav-bar / tabs: these ARE normal Blender buttons that
-                # do respond to synth clicks (unlike the gizmo), so use the
-                # injected hold-drag passthrough.
+                # Header / nav-bar / tabs: normal Blender buttons that respond
+                # to injected clicks, so use the hold-drag passthrough.
                 self._state.begin_gesture('passthrough')
             else:
                 # Properties editor, N-panel, outliner, TOOLS toolbar: scroll.
@@ -741,8 +737,8 @@ class VIEW3D_OT_multitouch_navigate(bpy.types.Operator):
 
         if self._state.mode == 'passthrough':
             # Hold-drag: our injected left button is held; move the cursor to
-            # follow the finger so Blender drags the gizmo/handle (or simply
-            # holds on a button until release for a clean click).
+            # follow the finger so Blender sees a drag (or a clean click on
+            # release).
             _inject_move(int(cx), int(cy))
             self._state.last_inject_xy = (int(cx), int(cy))
             return {'PASS_THROUGH'}

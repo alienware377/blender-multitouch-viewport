@@ -1,6 +1,6 @@
 # Blender Multitouch Viewport
 
-A Windows-only Blender 5.x addon that enables native touchscreen input — orbit, pan, zoom, scroll, and panel interaction using a touchscreen or touch-enabled display.
+A Windows-only Blender 5.x addon that adds native touchscreen input: orbit, pan, zoom, scroll and panel interaction on a touchscreen or touch-enabled display.
 
 ## Features
 
@@ -45,7 +45,7 @@ The addon installs a thread-local `WH_GETMESSAGE` hook on Blender's GUI thread t
 1. Captures `WM_POINTER` touch events and feeds them into the gesture state machine
 2. Suppresses the synthesised `WM_LBUTTON*` / `WM_RBUTTON*` / `WM_MBUTTON*` mouse messages Windows auto-generates from touch contacts while any finger is on screen, preventing Blender from double-acting on the same input
 
-The hook is thread-local — other applications are completely unaffected.
+The hook is thread-local, so other applications are not affected.
 
 ## License
 
