@@ -22,7 +22,7 @@ IS_WINDOWS = sys.platform.startswith("win")
 WHEEL_DELTA = 120
 SCROLL_PIXELS_PER_NOTCH = 30.0  # how many vertical pixels of drag = one wheel notch
 
-# While > 0, the input hook will NOT suppress synthesised left-button messages,
+# While > 0, the input hook does not suppress synthesised left-button messages,
 # letting our injected header/button clicks reach Blender. The modal bumps this
 # up just before injecting; the hook counts down each suppressible message it
 # sees. A counter (not a flag) survives the async hook round-trip reliably.
@@ -320,7 +320,7 @@ _REGION_PRIORITY = (
 
 
 def find_area_under_cursor(screen_x, screen_y, window):
-    """Find ANY Blender area + region under the given Windows screen point.
+    """Find any Blender area + region under the given Windows screen point.
     Returns (area, region, (local_x_in_region, local_y_in_region)) or None."""
     local_x, local_y = _screen_to_local(window, screen_x, screen_y)
 
@@ -431,7 +431,7 @@ def _inject_left_up(screen_x, screen_y):
 #
 # SetWindowsHookExW keeps a raw pointer to a libffi trampoline created by
 # HOOKPROC(hook_proc).  That trampoline is owned by TouchHook._proc, and the
-# TouchHook is owned by the modal operator.  Blender CANCELS modal operators
+# TouchHook is owned by the modal operator.  Blender cancels modal operators
 # when a .blend is loaded, so operator -> hook -> trampoline can be garbage
 # collected while the Windows hook is still installed.  Windows then calls
 # freed heap memory on the next message (WH_GETMESSAGE fires on every single
@@ -446,11 +446,11 @@ def _inject_left_up(screen_x, screen_y):
 
 _ACTIVE_HOOK = None
 
-# Every HOOKPROC trampoline we ever create is kept alive here FOREVER. Windows
-# can dispatch an already-queued WH_GETMESSAGE call into a trampoline just after
-# we UnhookWindowsHookEx, so the ctypes callback object must never be collected
-# while Blender's process lives. Freeing it causes the access violation.
-# This list is the one thing that guarantees it stays resident.
+# Every HOOKPROC trampoline we create is kept alive here for the life of the
+# process. Windows can dispatch an already-queued WH_GETMESSAGE call into a
+# trampoline just after UnhookWindowsHookEx, so the ctypes callback object
+# must not be collected while Blender is running. Freeing it causes the
+# access violation.
 _LIVE_TRAMPOLINES = []
 
 # Flipped True once the addon is unregistered or a file load begins, so any
@@ -470,7 +470,7 @@ def _clear_active_hook(h):
 
 
 def _uninstall_active_hook(*_args):
-    # Disable the callback body BEFORE unhooking, so a message already queued
+    # Disable the callback body before unhooking, so a message already queued
     # into the trampoline returns immediately instead of touching state that is
     # about to be torn down. The trampoline object itself is never freed (it
     # lives in _LIVE_TRAMPOLINES), so Windows calling it after this is harmless.
@@ -540,7 +540,7 @@ class TouchHook:
                     # the current gesture is a button/toolbar passthrough,
                     # in which case let the click reach Blender so it registers.
                     # If we're inside an injection window, let synthesised
-                    # left-button messages through (they're OURS) and count down.
+                    # left-button messages through (they are ours) and count down.
                     inject_open = False
                     if m in _SYNTH and _INJECT_WINDOW[0] > 0:
                         inject_open = True
@@ -599,7 +599,7 @@ class TouchHook:
         return True
 
     def uninstall(self):
-        # Mark not-installed FIRST so hook_proc bails on any in-flight call.
+        # Mark not-installed first so hook_proc bails on any in-flight call.
         self.installed = False
         if self.hook_handle:
             try:
@@ -767,9 +767,9 @@ class VIEW3D_OT_multitouch_navigate(bpy.types.Operator):
                 if abs(self._state.wheel_accum) >= WHEEL_DELTA:
                     notches = int(self._state.wheel_accum / WHEEL_DELTA)
                     d = notches * WHEEL_DELTA
-                    # Drag DOWN (Windows y-down → positive dy) sends positive
+                    # Drag down (Windows y-down → positive dy) sends positive
                     # wheel delta, which Blender treats as scroll-up → content
-                    # moves DOWN with the finger (natural scrolling).
+                    # moves down with the finger (natural scrolling).
                     post_mouse_wheel(int(cx), int(cy), d)
                     self._state.wheel_accum -= d
 

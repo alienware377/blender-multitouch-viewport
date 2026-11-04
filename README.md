@@ -1,6 +1,6 @@
 # Blender Multitouch Viewport
 
-A Windows-only Blender 5.x addon that adds native touchscreen input: orbit, pan, zoom, scroll and panel interaction on a touchscreen or touch-enabled display.
+A Windows-only Blender addon that adds native touchscreen input: orbit, pan, zoom, scroll and panel interaction on a touchscreen or touch-enabled display.
 
 ## Features
 
@@ -15,12 +15,12 @@ A Windows-only Blender 5.x addon that adds native touchscreen input: orbit, pan,
 
 - **Stop button** in the sidebar panel (or press ESC in the 3D viewport)
 
-- Properly suppresses Blender's default touch-as-mouse behaviour so scrolling does not also trigger accidental selections or drags
+- Suppresses Blender's default touch-as-mouse behaviour so scrolling does not also trigger accidental selections or drags
 
 ## Requirements
 
 - Windows 10 or 11
-- Blender 5.x (tested on 5.1.2)
+- Blender 4.0 or newer (tested on 5.1.2)
 - A touchscreen or touch-enabled display
 
 ## Installation
