@@ -310,6 +310,7 @@ def _screen_to_local(window, screen_x, screen_y):
     desktop_h = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
     local_x = screen_x - window.x
     local_y = (desktop_h - window.y) - screen_y
+
     return local_x, local_y
 
 
