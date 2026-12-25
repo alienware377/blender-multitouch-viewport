@@ -59,6 +59,7 @@ if IS_WINDOWS:
     # Wheel / window-walking constants
     WM_MOUSEWHEEL = 0x020A
     GA_ROOT = 2
+    SM_CYVIRTUALSCREEN = 79
 
     # mouse_event flags for injecting a real held left-button press.
     MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -127,6 +128,9 @@ if IS_WINDOWS:
 
         user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
         user32.GetAncestor.restype = wintypes.HWND
+
+        user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+        user32.GetSystemMetrics.restype = ctypes.c_int
 
         user32.PostMessageW.argtypes = [
             wintypes.HWND, wintypes.UINT,
@@ -298,11 +302,15 @@ class GestureState:
 # Area / region helpers
 # ---------------------------------------------------------------------------
 def _screen_to_local(window, screen_x, screen_y):
-    """Windows screen coords (y-down) -> Blender window-local (y-up)."""
-    wx, wy = window.x, window.y
-    win_h = window.height
-    local_x = screen_x - wx
-    local_y = (wy + win_h) - screen_y
+    """Windows screen coords (y-down) -> Blender window-local (y-up).
+    Blender stores window.y bottom-up from the bottom of the whole virtual
+    desktop (SM_CYVIRTUALSCREEN), not top-down, so the window's bottom edge
+    on screen is desktop_height - window.y. Reading the same system metric
+    here keeps the result right on any monitor layout."""
+    desktop_h = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
+    local_x = screen_x - window.x
+    local_y = (desktop_h - window.y) - screen_y
+
     return local_x, local_y
 
 
